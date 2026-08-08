@@ -1,0 +1,13 @@
+export { DashboardPage } from '@/features/dashboard/DashboardPage';
+export { MalhariasPage } from '@/features/clients/MalhariasPage';
+export { MalhariaDetailPage } from '@/features/clients/MalhariaDetailPage';
+export { TeamsPage } from '@/features/teams/TeamsPage';
+export { TeamDetailPage } from '@/features/teams/TeamDetailPage';
+export { ServicesPage } from '@/features/services/ServicesPage';
+export { OrdersPage } from '@/features/orders/OrdersPage';
+export { OrdersBoardPage } from '@/features/orders/OrdersBoardPage';
+export { NewOrderPage } from '@/features/orders/NewOrderPage';
+export { OrderDetailPage } from '@/features/orders/OrderDetailPage';
+export { SettingsPage } from '@/features/settings/SettingsPage';
+export { FinancePage } from '@/features/finance/FinancePage';
+export { ReportsPage } from '@/features/reports/ReportsPage';
