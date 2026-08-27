@@ -1,6 +1,6 @@
 Quero que você atue como arquiteto de software, desenvolvedor full-stack sênior e product designer.
 
-Vamos criar um sistema chamado provisoriamente de "UniformFlow" (nome pode ficar fácil de alterar depois).
+Vamos criar um sistema chamado "KitFlow" (antes referido provisoriamente como UniformFlow).
 
 O sistema será usado por mim para gerenciar um serviço de design, personalização e graduação de uniformes esportivos para malharias.
 
@@ -1112,7 +1112,7 @@ Exportar backup.
 
 Arquivo:
 
-uniformflow-backup-2026-08-07.json
+kitflow-backup-2026-08-07.json
 
 Backup deve conter:
 

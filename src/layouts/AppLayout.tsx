@@ -23,13 +23,13 @@ function resolveTitle(pathname: string): string {
   if (pathname.startsWith('/orders/')) return 'Detalhe do pedido';
   if (pathname.startsWith('/teams/')) return 'Detalhe do time';
   if (pathname.startsWith('/malharias/')) return 'Detalhe da malharia';
-  return 'UniformFlow';
+  return 'KitFlow';
 }
 
 export function AppLayout() {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [systemName, setSystemName] = useState('UniformFlow');
+  const [systemName, setSystemName] = useState('KitFlow');
   const searchRef = useRef<HTMLInputElement>(null);
 
   const focusSearch = useCallback(() => {
@@ -41,7 +41,7 @@ export function AppLayout() {
 
   useEffect(() => {
     void repositories.settings.get().then((settings) => {
-      setSystemName(settings.systemName || 'UniformFlow');
+      setSystemName(settings.systemName || 'KitFlow');
     });
   }, [location.pathname]);
 

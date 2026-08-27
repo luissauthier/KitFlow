@@ -25,12 +25,14 @@ function normalizeHeader(value: string): string {
 
 const HEADER_MAP: Record<string, keyof CsvPlayerRow> = {
   nome: 'nome',
+  nomes: 'nome',
   name: 'nome',
   numero: 'numero',
   number: 'numero',
   num: 'numero',
   tamanho: 'tamanho',
   size: 'tamanho',
+  tam: 'tamanho',
   quantidade: 'quantidade',
   qty: 'quantidade',
   qtd: 'quantidade',
@@ -87,9 +89,9 @@ export function parsePlayersCsv(csvText: string): CsvParseResult {
 
 export function toMoldesMasterCsv(pieces: PlayerPiece[]): string {
   const data = pieces.map((piece) => ({
-    nome: piece.nome ?? '',
-    numero: piece.numero ?? '',
-    tamanho: piece.tamanho,
+    NOMES: piece.nome ?? '',
+    NUM: piece.numero ?? '',
+    TAM: piece.tamanho,
   }));
   return Papa.unparse(data, { quotes: false });
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import {
@@ -81,6 +81,8 @@ export function NewOrderPage() {
   const [override, setOverride] = useState<MalhariaPriceOverride | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [hadDraft, setHadDraft] = useState(false);
+  const [blockCreate, setBlockCreate] = useState(false);
+  const justAdvancedRef = useRef(false);
 
   useEffect(() => {
     const draft = loadNewOrderDraft();
@@ -199,6 +201,13 @@ export function NewOrderPage() {
 
   const goNext = () => {
     if (!validateStep(step)) return;
+    // Avoid the Continuar → Criar swap catching the same click/Enter.
+    justAdvancedRef.current = true;
+    setBlockCreate(true);
+    window.setTimeout(() => {
+      justAdvancedRef.current = false;
+      setBlockCreate(false);
+    }, 500);
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
   };
 
@@ -264,6 +273,7 @@ export function NewOrderPage() {
 
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
+    if (step !== STEPS.length - 1 || justAdvancedRef.current) return;
     if (!validateStep(0) || !validateStep(1) || !validateStep(4)) {
       setStep(!malhariaId || !timeId || !nomeProjeto ? 0 : !tipoServicoId ? 1 : 4);
       return;
@@ -404,8 +414,11 @@ export function NewOrderPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (step < STEPS.length - 1) goNext();
-          else void handleSubmit(e);
+          if (step < STEPS.length - 1) {
+            goNext();
+            return;
+          }
+          void handleSubmit(e);
         }}
         className="grid gap-6 lg:grid-cols-[1.4fr_0.9fr]"
       >
@@ -685,12 +698,18 @@ export function NewOrderPage() {
                 Salvar rascunho
               </Button>
               {step < STEPS.length - 1 ? (
-                <Button type="button" onClick={goNext}>
+                <Button key={`continue-${step}`} type="button" onClick={goNext}>
                   Continuar
                 </Button>
               ) : (
-                <Button type="submit" loading={saving} disabled={malharias.length === 0 || teams.length === 0}>
-                  Salvar pedido
+                <Button
+                  key="create-order"
+                  type="button"
+                  loading={saving}
+                  disabled={malharias.length === 0 || teams.length === 0 || blockCreate}
+                  onClick={() => void handleSubmit()}
+                >
+                  Criar pedido
                 </Button>
               )}
             </div>

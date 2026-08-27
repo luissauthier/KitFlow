@@ -1,6 +1,7 @@
 import type { Priority } from '@/types';
 
-const DRAFT_KEY = 'uniformflow:new-order-draft';
+const DRAFT_KEY = 'kitflow:new-order-draft';
+const LEGACY_DRAFT_KEY = 'uniformflow:new-order-draft';
 
 export interface NewOrderDraft {
   version: 1;
@@ -37,7 +38,7 @@ export interface NewOrderDraft {
 
 export function loadNewOrderDraft(): NewOrderDraft | null {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
+    const raw = localStorage.getItem(DRAFT_KEY) ?? localStorage.getItem(LEGACY_DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as NewOrderDraft;
     if (parsed?.version !== 1) return null;
@@ -54,11 +55,13 @@ export function saveNewOrderDraft(draft: Omit<NewOrderDraft, 'version' | 'savedA
     savedAt: new Date().toISOString(),
   };
   localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
+  localStorage.removeItem(LEGACY_DRAFT_KEY);
   return payload;
 }
 
 export function clearNewOrderDraft(): void {
   localStorage.removeItem(DRAFT_KEY);
+  localStorage.removeItem(LEGACY_DRAFT_KEY);
 }
 
 export function hasNewOrderDraft(): boolean {

@@ -1,4 +1,4 @@
-# UniformFlow
+# KitFlow
 
 Sistema local para gerenciar design, personalização e graduação de uniformes esportivos para malharias.
 

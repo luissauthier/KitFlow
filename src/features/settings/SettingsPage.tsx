@@ -18,7 +18,7 @@ import { applyTheme } from '@/utils';
 export function SettingsPage() {
   const toast = useToast();
   const { settings, loading, update, updateProfile, refresh } = useSettings();
-  const [systemName, setSystemName] = useState('UniformFlow');
+  const [systemName, setSystemName] = useState('KitFlow');
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>('light');
   const [profile, setProfile] = useState<ProfileSettings>({});
   const [sizesText, setSizesText] = useState('PP, P, M, G, GG, XG, XGG');
@@ -56,7 +56,7 @@ export function SettingsPage() {
           obrigatorio: item.obrigatorio,
         }));
       await update({
-        systemName: systemName.trim() || 'UniformFlow',
+        systemName: systemName.trim() || 'KitFlow',
         theme,
         sizes: sizes.length > 0 ? sizes : ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XGG'],
         checklistTemplate: cleanedChecklist,

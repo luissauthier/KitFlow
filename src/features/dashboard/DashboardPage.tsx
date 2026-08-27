@@ -37,7 +37,7 @@ export function DashboardPage() {
   const [workedMinutes, setWorkedMinutes] = useState(0);
 
   useEffect(() => {
-    document.title = 'Dashboard · UniformFlow';
+    document.title = 'Dashboard · KitFlow';
   }, []);
 
   useEffect(() => {

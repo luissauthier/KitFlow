@@ -7,7 +7,7 @@ export const DEFAULT_SIZES = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XGG'];
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'app',
   schemaVersion: SCHEMA_VERSION,
-  systemName: 'UniformFlow',
+  systemName: 'KitFlow',
   profile: {},
   sizes: DEFAULT_SIZES,
   nextOrderSequence: 1,
@@ -151,9 +151,11 @@ export async function ensureDatabaseSeeded(): Promise<void> {
   } else {
     const current = await db.settings.get('app');
     if (current) {
+      const legacyName = current.systemName === 'UniformFlow';
       await db.settings.put({
         ...DEFAULT_SETTINGS,
         ...current,
+        systemName: legacyName ? 'KitFlow' : current.systemName || 'KitFlow',
         schemaVersion: SCHEMA_VERSION,
         checklistTemplate: current.checklistTemplate?.length
           ? current.checklistTemplate

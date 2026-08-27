@@ -137,7 +137,7 @@ export function downloadBackupJson(payload: BackupPayload): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `uniformflow-backup-${date}.json`;
+  anchor.download = `kitflow-backup-${date}.json`;
   anchor.click();
   URL.revokeObjectURL(url);
 }
@@ -155,7 +155,7 @@ export async function downloadBackupZip(payload: BackupPayload): Promise<void> {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `uniformflow-backup-${date}.zip`;
+  anchor.download = `kitflow-backup-${date}.zip`;
   anchor.click();
   URL.revokeObjectURL(url);
 }

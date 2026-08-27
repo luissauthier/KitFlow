@@ -39,7 +39,7 @@ function Bootstrap() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-canvas">
         <div className="rounded-2xl border border-ink-200 bg-white px-6 py-4 text-sm text-ink-600 shadow-sm">
-          Inicializando UniformFlow...
+          Inicializando KitFlow...
         </div>
       </div>
     );

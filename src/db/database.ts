@@ -17,7 +17,7 @@ import type {
 
 export const SCHEMA_VERSION = 4;
 
-export class UniformFlowDB extends Dexie {
+export class KitFlowDB extends Dexie {
   malharias!: EntityTable<Malharia, 'id'>;
   teams!: EntityTable<Team, 'id'>;
   serviceTypes!: EntityTable<ServiceType, 'id'>;
@@ -33,6 +33,7 @@ export class UniformFlowDB extends Dexie {
   settings!: EntityTable<AppSettings, 'id'>;
 
   constructor() {
+    // Keep IndexedDB name for compatibility with existing local data.
     super('UniformFlowDB');
 
     this.version(1).stores({
@@ -90,4 +91,4 @@ export class UniformFlowDB extends Dexie {
   }
 }
 
-export const db = new UniformFlowDB();
+export const db = new KitFlowDB();
