@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Archive, ArchiveRestore, ClipboardList, Columns3, Eye, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ClipboardList, Columns3, Eye, Pencil, Trash2 } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -266,7 +266,7 @@ export function OrdersPage() {
                     <div className="text-xs text-ink-500">
                       {maps.service[order.tipoServicoId] ?? 'Serviço'} · {order.quantidade} pcs ·{' '}
                       {formatDate(order.dataPedido)}
-                      {order.prazo ? (
+                      {order.prazo && order.status !== 'entregue' ? (
                         <>
                           {' · '}
                           <Badge tone={deadlineTone(order.prazo)}>{deadlineLabel(order.prazo)}</Badge>
@@ -299,6 +299,17 @@ export function OrdersPage() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        title="Editar"
+                        aria-label="Editar pedido"
+                        onClick={() => navigate(`/orders/${order.id}?edit=1`)}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        title="Ver"
+                        aria-label="Ver pedido"
                         onClick={() => navigate(`/orders/${order.id}`)}
                       >
                         <Eye className="h-4 w-4" />

@@ -28,7 +28,8 @@ export {
 } from './backup';
 export type { BackupPayload } from './backup';
 export { loadDemoData, resetAndReseed } from './demo';
-export { duplicateOrder } from './orders';
+export { duplicateOrder, updateOrderFields } from './orders';
+export type { OrderEditableFields } from './orders';
 export {
   loadNewOrderDraft,
   saveNewOrderDraft,

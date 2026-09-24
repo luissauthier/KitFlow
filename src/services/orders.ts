@@ -1,7 +1,87 @@
 import { repositories } from '@/repositories';
 import { calculateOrderPriceForClient } from '@/services/pricingResolve';
-import type { Order, OrderInput, ServiceType } from '@/types';
+import type { Order, OrderInput, Priority, ServiceType } from '@/types';
 import { todayDateInput } from '@/utils';
+
+export type OrderEditableFields = {
+  malhariaId: string;
+  timeId: string;
+  nomeProjeto: string;
+  descricao?: string;
+  dataPedido: string;
+  prazo?: string;
+  quantidade: number;
+  tipoServicoId: string;
+  prioridade: Priority;
+  observacoes?: string;
+};
+
+export async function updateOrderFields(
+  order: Order,
+  fields: OrderEditableFields,
+): Promise<Order> {
+  const nomeProjeto = fields.nomeProjeto.trim();
+  if (!fields.malhariaId) throw new Error('Malharia é obrigatória.');
+  if (!fields.timeId) throw new Error('Time é obrigatório.');
+  if (!nomeProjeto) throw new Error('Nome do projeto é obrigatório.');
+  if (!fields.dataPedido) throw new Error('Data do pedido é obrigatória.');
+  if (!fields.tipoServicoId) throw new Error('Serviço é obrigatório.');
+  if (!Number.isFinite(fields.quantidade) || fields.quantidade < 1) {
+    throw new Error('Quantidade deve ser pelo menos 1.');
+  }
+
+  const team = await repositories.teams.getById(fields.timeId);
+  if (!team) throw new Error('Time não encontrado.');
+  if (team.malhariaId !== fields.malhariaId) {
+    throw new Error('O time selecionado não pertence à malharia.');
+  }
+
+  const serviceEntity = await repositories.serviceTypes.getById(fields.tipoServicoId);
+  if (!serviceEntity) throw new Error('Serviço não encontrado.');
+
+  const pricingDriversChanged =
+    fields.malhariaId !== order.malhariaId ||
+    fields.tipoServicoId !== order.tipoServicoId ||
+    fields.quantidade !== order.quantidade;
+
+  const payload: Partial<OrderInput> = {
+    malhariaId: fields.malhariaId,
+    timeId: fields.timeId,
+    nomeProjeto,
+    descricao: fields.descricao?.trim() || undefined,
+    dataPedido: fields.dataPedido,
+    prazo: fields.prazo || undefined,
+    quantidade: fields.quantidade,
+    tipoServicoId: fields.tipoServicoId,
+    prioridade: fields.prioridade,
+    observacoes: fields.observacoes?.trim() || undefined,
+    revisoesIncluidas: serviceEntity.revisoesIncluidas,
+  };
+
+  if (pricingDriversChanged) {
+    const [override, extras] = await Promise.all([
+      repositories.malhariaPrices.getOverride(fields.malhariaId, fields.tipoServicoId),
+      repositories.orderExtras.getByOrder(order.id),
+    ]);
+    const extrasForCalc = extras.map((item) => ({
+      label: `${item.nome} × ${item.quantidade}`,
+      amount: item.valorUnitario * item.quantidade,
+    }));
+    const calc = calculateOrderPriceForClient(serviceEntity, fields.quantidade, override, {
+      descontoValor: order.descontoValor,
+      descontoPercent: order.descontoPercent,
+      acrescimos: order.acrescimos,
+      extras: extrasForCalc,
+    });
+    payload.valorCalculado = calc.valorCalculado;
+    payload.valorFinal = calc.valorFinal;
+    if (order.motivoAjuste) {
+      payload.motivoAjuste = undefined;
+    }
+  }
+
+  return repositories.orders.update(order.id, payload);
+}
 
 export async function duplicateOrder(
   source: Order,

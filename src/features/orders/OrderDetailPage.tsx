@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ClipboardCheck,
   Copy,
   MessageSquarePlus,
+  Pencil,
   RefreshCcw,
   Trash2,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  Input,
   Modal,
   PageHeader,
   Select,
@@ -25,13 +27,23 @@ import { OrderExtrasPanel } from '@/features/orders/OrderExtrasPanel';
 import { PlayersPanel } from '@/features/orders/PlayersPanel';
 import { PriceBreakdown } from '@/features/orders/PriceBreakdown';
 import { TimePanel } from '@/features/orders/TimePanel';
-import { useOrderHistory, usePlayerPieces, useSettings } from '@/hooks';
+import {
+  useMalharias,
+  useOrderHistory,
+  useOrderRevisions,
+  usePlayerPieces,
+  useServiceTypes,
+  useSettings,
+  useTeams,
+} from '@/hooks';
 import { repositories } from '@/repositories';
 import {
   calculateOrderPriceForClient,
   duplicateOrder,
   summarizeSizes,
   findDuplicateNumbers,
+  updateOrderFields,
+  type OrderEditableFields,
 } from '@/services';
 import {
   ORDER_STATUS_LABELS,
@@ -40,9 +52,11 @@ import {
   type Malharia,
   type Order,
   type OrderExtraLine,
+  type OrderRevision,
   type OrderStatus,
   type PaymentStatus,
   type MalhariaPriceOverride,
+  type Priority,
   type ServiceType,
   type Team,
 } from '@/types';
@@ -59,11 +73,87 @@ const PAYMENT_OPTIONS = Object.entries(PAYMENT_STATUS_LABELS).map(([value, label
   label,
 }));
 
+const PRIORITY_OPTIONS = Object.entries(PRIORITY_LABELS).map(([value, label]) => ({
+  value,
+  label,
+}));
+
+type EditDraft = {
+  malhariaId: string;
+  timeId: string;
+  nomeProjeto: string;
+  descricao: string;
+  dataPedido: string;
+  prazo: string;
+  quantidade: number;
+  tipoServicoId: string;
+  prioridade: Priority;
+  observacoes: string;
+};
+
+function orderToEditDraft(order: Order): EditDraft {
+  return {
+    malhariaId: order.malhariaId,
+    timeId: order.timeId,
+    nomeProjeto: order.nomeProjeto,
+    descricao: order.descricao ?? '',
+    dataPedido: order.dataPedido,
+    prazo: order.prazo ?? '',
+    quantidade: order.quantidade,
+    tipoServicoId: order.tipoServicoId,
+    prioridade: order.prioridade,
+    observacoes: order.observacoes ?? '',
+  };
+}
+
+function summarizeOrderEdits(
+  before: Order,
+  after: OrderEditableFields,
+  maps: { malharia: Record<string, string>; team: Record<string, string>; service: Record<string, string> },
+): string {
+  const parts: string[] = [];
+  if (before.nomeProjeto !== after.nomeProjeto.trim()) {
+    parts.push(`projeto → ${after.nomeProjeto.trim()}`);
+  }
+  if (before.malhariaId !== after.malhariaId) {
+    parts.push(`malharia → ${maps.malharia[after.malhariaId] ?? after.malhariaId}`);
+  }
+  if (before.timeId !== after.timeId) {
+    parts.push(`time → ${maps.team[after.timeId] ?? after.timeId}`);
+  }
+  if (before.tipoServicoId !== after.tipoServicoId) {
+    parts.push(`serviço → ${maps.service[after.tipoServicoId] ?? after.tipoServicoId}`);
+  }
+  if (before.quantidade !== after.quantidade) {
+    parts.push(`qtd → ${after.quantidade}`);
+  }
+  if (before.dataPedido !== after.dataPedido) {
+    parts.push(`data → ${after.dataPedido}`);
+  }
+  if ((before.prazo ?? '') !== (after.prazo ?? '')) {
+    parts.push(`prazo → ${after.prazo || '—'}`);
+  }
+  if (before.prioridade !== after.prioridade) {
+    parts.push(`prioridade → ${PRIORITY_LABELS[after.prioridade]}`);
+  }
+  if ((before.descricao ?? '') !== (after.descricao ?? '').trim()) {
+    parts.push('descrição atualizada');
+  }
+  if ((before.observacoes ?? '') !== (after.observacoes ?? '').trim()) {
+    parts.push('observações atualizadas');
+  }
+  return parts.length ? `Pedido atualizado: ${parts.join('; ')}.` : 'Pedido atualizado.';
+}
+
 export function OrderDetailPage() {
   const { orderId } = useParams<{ orderId: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const { settings } = useSettings();
+  const { items: allMalharias } = useMalharias();
+  const { items: allTeams } = useTeams();
+  const { items: allServices } = useServiceTypes(true);
   const {
     items: pieces,
     loading: piecesLoading,
@@ -74,6 +164,13 @@ export function OrderDetailPage() {
   } = usePlayerPieces(orderId);
   const { items: history, loading: historyLoading, add: addHistory, refresh: refreshHistory } =
     useOrderHistory(orderId);
+  const {
+    items: revisions,
+    loading: revisionsLoading,
+    create: createRevision,
+    update: updateRevision,
+    remove: removeRevision,
+  } = useOrderRevisions(orderId);
 
   const [order, setOrder] = useState<Order | null>(null);
   const [malharia, setMalharia] = useState<Malharia | null>(null);
@@ -89,6 +186,15 @@ export function OrderDetailPage() {
   const [originalCode, setOriginalCode] = useState<string | null>(null);
   const [orderExtras, setOrderExtras] = useState<OrderExtraLine[]>([]);
   const [priceOverride, setPriceOverride] = useState<MalhariaPriceOverride | null>(null);
+  const [revisionModalOpen, setRevisionModalOpen] = useState(false);
+  const [revisionEditing, setRevisionEditing] = useState<OrderRevision | null>(null);
+  const [revisionDescription, setRevisionDescription] = useState('');
+  const [savingRevision, setSavingRevision] = useState(false);
+  const [revisionToDelete, setRevisionToDelete] = useState<OrderRevision | null>(null);
+  const [deletingRevision, setDeletingRevision] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const reloadOrder = async () => {
     if (!orderId) return;
@@ -138,8 +244,95 @@ export function OrderDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId]);
 
+  useEffect(() => {
+    if (!order) return;
+    if (searchParams.get('edit') !== '1') return;
+    setEditing(true);
+    setEditDraft((current) => current ?? orderToEditDraft(order));
+  }, [order, searchParams]);
+
   const pieceSummary = useMemo(() => summarizeSizes(pieces), [pieces]);
   const duplicates = useMemo(() => findDuplicateNumbers(pieces), [pieces]);
+
+  const editTeams = useMemo(() => {
+    if (!editDraft?.malhariaId) return allTeams;
+    return allTeams.filter((t) => t.malhariaId === editDraft.malhariaId);
+  }, [allTeams, editDraft?.malhariaId]);
+
+  const catalogMaps = useMemo(
+    () => ({
+      malharia: Object.fromEntries(allMalharias.map((m) => [m.id, m.nome])),
+      team: Object.fromEntries(allTeams.map((t) => [t.id, t.nome])),
+      service: Object.fromEntries(allServices.map((s) => [s.id, s.nome])),
+    }),
+    [allMalharias, allTeams, allServices],
+  );
+
+  const openEdit = () => {
+    if (!order) return;
+    setEditDraft(orderToEditDraft(order));
+    setEditing(true);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('edit', '1');
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const closeEdit = () => {
+    if (savingEdit) return;
+    setEditing(false);
+    setEditDraft(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('edit');
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const handleSaveEdit = async () => {
+    if (!order || !editDraft) return;
+    setSavingEdit(true);
+    try {
+      const fields: OrderEditableFields = {
+        malhariaId: editDraft.malhariaId,
+        timeId: editDraft.timeId,
+        nomeProjeto: editDraft.nomeProjeto,
+        descricao: editDraft.descricao,
+        dataPedido: editDraft.dataPedido,
+        prazo: editDraft.prazo || undefined,
+        quantidade: editDraft.quantidade,
+        tipoServicoId: editDraft.tipoServicoId,
+        prioridade: editDraft.prioridade,
+        observacoes: editDraft.observacoes,
+      };
+      const summary = summarizeOrderEdits(order, fields, catalogMaps);
+      await updateOrderFields(order, fields);
+      await logHistory('updated', summary);
+      await reloadOrder();
+      toast.success('Pedido atualizado');
+      setEditing(false);
+      setEditDraft(null);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('edit');
+          return next;
+        },
+        { replace: true },
+      );
+    } catch (error) {
+      toast.error('Erro ao atualizar pedido', error instanceof Error ? error.message : undefined);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const logHistory = async (
     tipo: Parameters<typeof addHistory>[0]['tipo'],
@@ -220,18 +413,70 @@ export function OrderDetailPage() {
     }
   };
 
-  const handleRevision = async () => {
+  const openCreateRevision = () => {
+    setRevisionEditing(null);
+    setRevisionDescription('');
+    setRevisionModalOpen(true);
+  };
+
+  const openEditRevision = (revision: OrderRevision) => {
+    setRevisionEditing(revision);
+    setRevisionDescription(revision.descricao);
+    setRevisionModalOpen(true);
+  };
+
+  const closeRevisionModal = () => {
+    if (savingRevision) return;
+    setRevisionModalOpen(false);
+    setRevisionEditing(null);
+    setRevisionDescription('');
+  };
+
+  const handleSaveRevision = async () => {
     if (!order) return;
-    const used = order.revisoesUtilizadas + 1;
-    const updated = await repositories.orders.update(order.id, { revisoesUtilizadas: used });
-    setOrder(updated);
-    await logHistory('revision_registered', `Revisão registrada (${used}/${order.revisoesIncluidas}).`);
-    if (used > order.revisoesIncluidas) {
-      toast.error('Revisões excedidas', 'Considere cobrança adicional.');
-    } else if (used === order.revisoesIncluidas) {
-      toast.info('Limite de revisões atingido');
-    } else {
-      toast.success('Revisão registrada');
+    const descricao = revisionDescription.trim();
+    if (!descricao) {
+      toast.error('Informe a descrição da revisão');
+      return;
+    }
+    setSavingRevision(true);
+    try {
+      if (revisionEditing) {
+        await updateRevision(revisionEditing.id, descricao);
+        await logHistory('revision_updated', `Revisão atualizada: ${descricao}`);
+        toast.success('Revisão atualizada');
+      } else {
+        await createRevision({ descricao });
+        const refreshed = await repositories.orders.getById(order.id);
+        if (refreshed) setOrder(refreshed);
+        await logHistory('revision_registered', `Revisão registrada: ${descricao}`);
+        toast.success('Revisão registrada');
+      }
+      setRevisionModalOpen(false);
+      setRevisionEditing(null);
+      setRevisionDescription('');
+    } catch (error) {
+      toast.error('Erro ao salvar revisão', error instanceof Error ? error.message : undefined);
+    } finally {
+      setSavingRevision(false);
+    }
+  };
+
+  const handleDeleteRevision = async () => {
+    if (!order || !revisionToDelete) return;
+    setDeletingRevision(true);
+    try {
+      const label = revisionToDelete.descricao;
+      await removeRevision(revisionToDelete.id);
+      const refreshed = await repositories.orders.getById(order.id);
+      if (refreshed) setOrder(refreshed);
+      await logHistory('revision_removed', `Revisão removida: ${label}`);
+      toast.success('Revisão removida');
+      setRevisionToDelete(null);
+    } catch (error) {
+      toast.error('Erro ao remover revisão', error instanceof Error ? error.message : undefined);
+    } finally {
+      setDeletingRevision(false);
     }
   };
 
@@ -295,12 +540,7 @@ export function OrderDetailPage() {
       })
     : null;
 
-  const revisionTone =
-    order.revisoesUtilizadas > order.revisoesIncluidas
-      ? 'danger'
-      : order.revisoesUtilizadas === order.revisoesIncluidas
-        ? 'warning'
-        : 'brand';
+  const usedRevisions = revisions.length;
 
   return (
     <div>
@@ -312,6 +552,15 @@ export function OrderDetailPage() {
             <Button variant="outline" leftIcon={<ArrowLeft className="h-4 w-4" />} onClick={() => navigate('/orders')}>
               Voltar
             </Button>
+            {!editing ? (
+              <Button
+                variant="outline"
+                leftIcon={<Pencil className="h-4 w-4" />}
+                onClick={openEdit}
+              >
+                Editar
+              </Button>
+            ) : null}
             <Button
               variant="outline"
               leftIcon={<ClipboardCheck className="h-4 w-4" />}
@@ -356,8 +605,8 @@ export function OrderDetailPage() {
               <Badge tone={priorityTone(order.prioridade)}>
                 {PRIORITY_LABELS[order.prioridade]}
               </Badge>
-              <Badge tone={revisionTone}>
-                Revisões {order.revisoesUtilizadas}/{order.revisoesIncluidas}
+              <Badge tone="brand">
+                {usedRevisions === 1 ? '1 revisão' : `${usedRevisions} revisões`}
               </Badge>
               {usedOverride ? <Badge tone="warning">Preço da malharia</Badge> : null}
             </div>
@@ -379,53 +628,254 @@ export function OrderDetailPage() {
               />
             </div>
 
-            <div className="mt-3">
-              <Button size="sm" variant="outline" onClick={() => void handleRevision()}>
-                Registrar revisão
-              </Button>
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs tracking-wide text-ink-400 uppercase">Revisões</p>
+                <Button size="sm" variant="outline" onClick={openCreateRevision}>
+                  Registrar revisão
+                </Button>
+              </div>
+              {revisionsLoading ? (
+                <p className="text-sm text-ink-500">Carregando revisões…</p>
+              ) : revisions.length === 0 ? (
+                <p className="text-sm text-ink-500">Nenhuma revisão registrada.</p>
+              ) : (
+                <ul className="divide-y divide-ink-100 rounded-xl border border-ink-100">
+                  {revisions.map((revision) => (
+                    <li
+                      key={revision.id}
+                      className="flex items-start justify-between gap-3 px-3 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm whitespace-pre-wrap text-ink-800">
+                          {revision.descricao}
+                        </p>
+                        <p className="mt-0.5 text-xs text-ink-400">
+                          {formatDateTime(revision.dataCriacao)}
+                          {revision.dataAtualizacao !== revision.dataCriacao
+                            ? ` · editada ${formatDateTime(revision.dataAtualizacao)}`
+                            : null}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label="Editar revisão"
+                          onClick={() => openEditRevision(revision)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label="Remover revisão"
+                          onClick={() => setRevisionToDelete(revision)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
-            <dl className="mt-5 grid gap-4 sm:grid-cols-2">
-              <div>
-                <dt className="text-xs tracking-wide text-ink-400 uppercase">Malharia</dt>
-                <dd className="mt-1 text-sm font-medium text-ink-900">{malharia?.nome ?? '—'}</dd>
+            {editing && editDraft ? (
+              <div className="mt-5 space-y-4 border-t border-ink-100 pt-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Select
+                    label="Malharia *"
+                    value={editDraft.malhariaId}
+                    options={allMalharias.map((m) => ({ value: m.id, label: m.nome }))}
+                    disabled={savingEdit}
+                    onChange={(e) => {
+                      const malhariaId = e.target.value;
+                      setEditDraft((prev) => {
+                        if (!prev) return prev;
+                        const stillValid = allTeams.some(
+                          (t) => t.id === prev.timeId && t.malhariaId === malhariaId,
+                        );
+                        return {
+                          ...prev,
+                          malhariaId,
+                          timeId: stillValid ? prev.timeId : '',
+                        };
+                      });
+                    }}
+                  />
+                  <Select
+                    label="Time *"
+                    value={editDraft.timeId}
+                    options={editTeams.map((t) => ({ value: t.id, label: t.nome }))}
+                    disabled={savingEdit || !editDraft.malhariaId || editTeams.length === 0}
+                    onChange={(e) =>
+                      setEditDraft((prev) => (prev ? { ...prev, timeId: e.target.value } : prev))
+                    }
+                  />
+                  <div className="sm:col-span-2">
+                    <Input
+                      label="Nome do projeto *"
+                      value={editDraft.nomeProjeto}
+                      disabled={savingEdit}
+                      onChange={(e) =>
+                        setEditDraft((prev) =>
+                          prev ? { ...prev, nomeProjeto: e.target.value } : prev,
+                        )
+                      }
+                    />
+                  </div>
+                  <Select
+                    label="Serviço *"
+                    value={editDraft.tipoServicoId}
+                    options={allServices.map((s) => ({ value: s.id, label: s.nome }))}
+                    disabled={savingEdit}
+                    onChange={(e) =>
+                      setEditDraft((prev) =>
+                        prev ? { ...prev, tipoServicoId: e.target.value } : prev,
+                      )
+                    }
+                  />
+                  <Input
+                    label="Quantidade *"
+                    type="number"
+                    min={1}
+                    value={editDraft.quantidade}
+                    disabled={savingEdit}
+                    onChange={(e) =>
+                      setEditDraft((prev) =>
+                        prev
+                          ? { ...prev, quantidade: Math.max(1, Number(e.target.value) || 1) }
+                          : prev,
+                      )
+                    }
+                  />
+                  <Input
+                    label="Data do pedido *"
+                    type="date"
+                    value={editDraft.dataPedido}
+                    disabled={savingEdit}
+                    onChange={(e) =>
+                      setEditDraft((prev) =>
+                        prev ? { ...prev, dataPedido: e.target.value } : prev,
+                      )
+                    }
+                  />
+                  <Input
+                    label="Prazo"
+                    type="date"
+                    value={editDraft.prazo}
+                    disabled={savingEdit}
+                    onChange={(e) =>
+                      setEditDraft((prev) => (prev ? { ...prev, prazo: e.target.value } : prev))
+                    }
+                  />
+                  <Select
+                    label="Prioridade"
+                    value={editDraft.prioridade}
+                    options={PRIORITY_OPTIONS}
+                    disabled={savingEdit}
+                    onChange={(e) =>
+                      setEditDraft((prev) =>
+                        prev ? { ...prev, prioridade: e.target.value as Priority } : prev,
+                      )
+                    }
+                  />
+                  <div className="sm:col-span-2">
+                    <Textarea
+                      label="Descrição"
+                      rows={3}
+                      value={editDraft.descricao}
+                      disabled={savingEdit}
+                      onChange={(e) =>
+                        setEditDraft((prev) =>
+                          prev ? { ...prev, descricao: e.target.value } : prev,
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Textarea
+                      label="Observações"
+                      rows={2}
+                      value={editDraft.observacoes}
+                      disabled={savingEdit}
+                      onChange={(e) =>
+                        setEditDraft((prev) =>
+                          prev ? { ...prev, observacoes: e.target.value } : prev,
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button variant="ghost" disabled={savingEdit} onClick={closeEdit}>
+                    Cancelar
+                  </Button>
+                  <Button
+                    disabled={savingEdit}
+                    loading={savingEdit}
+                    onClick={() => void handleSaveEdit()}
+                  >
+                    Salvar alterações
+                  </Button>
+                </div>
               </div>
-              <div>
-                <dt className="text-xs tracking-wide text-ink-400 uppercase">Time</dt>
-                <dd className="mt-1 text-sm font-medium text-ink-900">
-                  {team ? (
-                    <Link className="text-brand-700 hover:underline" to={`/teams/${team.id}`}>
-                      {team.nome}
-                    </Link>
-                  ) : (
-                    '—'
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs tracking-wide text-ink-400 uppercase">Serviço</dt>
-                <dd className="mt-1 text-sm font-medium text-ink-900">{service?.nome ?? '—'}</dd>
-              </div>
-              <div>
-                <dt className="text-xs tracking-wide text-ink-400 uppercase">Quantidade</dt>
-                <dd className="mt-1 text-sm font-medium text-ink-900">{order.quantidade} peças</dd>
-              </div>
-              <div>
-                <dt className="text-xs tracking-wide text-ink-400 uppercase">Data do pedido</dt>
-                <dd className="mt-1 text-sm font-medium text-ink-900">{formatDate(order.dataPedido)}</dd>
-              </div>
-              <div>
-                <dt className="text-xs tracking-wide text-ink-400 uppercase">Prazo</dt>
-                <dd className="mt-1 text-sm font-medium text-ink-900">{formatDate(order.prazo)}</dd>
-              </div>
-            </dl>
+            ) : (
+              <>
+                <dl className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs tracking-wide text-ink-400 uppercase">Malharia</dt>
+                    <dd className="mt-1 text-sm font-medium text-ink-900">
+                      {malharia?.nome ?? '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs tracking-wide text-ink-400 uppercase">Time</dt>
+                    <dd className="mt-1 text-sm font-medium text-ink-900">
+                      {team ? (
+                        <Link className="text-brand-700 hover:underline" to={`/teams/${team.id}`}>
+                          {team.nome}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs tracking-wide text-ink-400 uppercase">Serviço</dt>
+                    <dd className="mt-1 text-sm font-medium text-ink-900">
+                      {service?.nome ?? '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs tracking-wide text-ink-400 uppercase">Quantidade</dt>
+                    <dd className="mt-1 text-sm font-medium text-ink-900">
+                      {order.quantidade} peças
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs tracking-wide text-ink-400 uppercase">Data do pedido</dt>
+                    <dd className="mt-1 text-sm font-medium text-ink-900">
+                      {formatDate(order.dataPedido)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs tracking-wide text-ink-400 uppercase">Prazo</dt>
+                    <dd className="mt-1 text-sm font-medium text-ink-900">
+                      {formatDate(order.prazo)}
+                    </dd>
+                  </div>
+                </dl>
 
-            {order.descricao ? (
-              <div className="mt-5 border-t border-ink-100 pt-4">
-                <p className="text-xs tracking-wide text-ink-400 uppercase">Descrição</p>
-                <p className="mt-1 text-sm text-ink-700">{order.descricao}</p>
-              </div>
-            ) : null}
+                {order.descricao ? (
+                  <div className="mt-5 border-t border-ink-100 pt-4">
+                    <p className="text-xs tracking-wide text-ink-400 uppercase">Descrição</p>
+                    <p className="mt-1 text-sm text-ink-700">{order.descricao}</p>
+                  </div>
+                ) : null}
+              </>
+            )}
           </Card>
 
           <Card>
@@ -616,6 +1066,49 @@ export function OrderDetailPage() {
           ) : null}
         </div>
       </Modal>
+
+      <Modal
+        open={revisionModalOpen}
+        title={revisionEditing ? 'Editar revisão' : 'Registrar revisão'}
+        description="Descreva o que foi alterado nesta rodada de revisão."
+        onClose={closeRevisionModal}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" disabled={savingRevision} onClick={closeRevisionModal}>
+              Cancelar
+            </Button>
+            <Button
+              disabled={savingRevision || !revisionDescription.trim()}
+              onClick={() => void handleSaveRevision()}
+            >
+              {savingRevision ? 'Salvando…' : revisionEditing ? 'Salvar' : 'Registrar'}
+            </Button>
+          </div>
+        }
+      >
+        <Textarea
+          label="Descrição"
+          rows={4}
+          value={revisionDescription}
+          onChange={(e) => setRevisionDescription(e.target.value)}
+          placeholder="Ex.: Ajuste de números nas costas e troca do escudo."
+          autoFocus
+        />
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(revisionToDelete)}
+        title="Remover revisão?"
+        description={
+          revisionToDelete
+            ? 'Confirma a remoção desta revisão? O contador será atualizado.'
+            : 'Confirma a remoção desta revisão?'
+        }
+        confirmLabel="Remover"
+        loading={deletingRevision}
+        onCancel={() => setRevisionToDelete(null)}
+        onConfirm={() => void handleDeleteRevision()}
+      />
 
       <ConfirmDialog
         open={confirmDelete}
