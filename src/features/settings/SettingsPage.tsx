@@ -352,8 +352,8 @@ export function SettingsPage() {
       <Card className="mt-6 border-amber-200 bg-amber-50/60">
         <h3 className="text-sm font-semibold text-amber-900">Aviso de segurança</h3>
         <p className="mt-1 text-sm text-amber-800">
-          Os dados ficam apenas neste navegador (IndexedDB). Não há login real. Faça backups com
-          frequência.
+          Os dados locais usam SQLite (API em localhost) no desenvolvimento e IndexedDB no
+          GitHub Pages. Faça backups com frequência — especialmente antes de limpar dados.
         </p>
       </Card>
 

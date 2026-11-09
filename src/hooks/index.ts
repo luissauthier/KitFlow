@@ -6,3 +6,4 @@ export { useSettings } from './useSettings';
 export { useKeyboardShortcuts } from './useKeyboardShortcuts';
 export { usePlayerPieces } from './usePlayerPieces';
 export { useOrderHistory } from './useOrderHistory';
+export { useOrderRevisions } from './useOrderRevisions';

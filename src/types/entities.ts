@@ -34,6 +34,21 @@ export interface PriceTier {
   price: number;
 }
 
+export interface QuantityPriceSchedule {
+  tiers: PriceTier[];
+  baseQty: number;
+  basePrice: number;
+  extraUnitPrice: number;
+}
+
+export interface OrderPricingSettings {
+  comboCalcoes: QuantityPriceSchedule;
+  calcoesOnly: Record<string, QuantityPriceSchedule>;
+  reposicaoCamisetas: QuantityPriceSchedule;
+  reposicaoCalcoes: QuantityPriceSchedule;
+  moldeAdicional: number;
+}
+
 export interface ServiceType {
   id: string;
   slug: string;
@@ -124,10 +139,17 @@ export interface Order {
   dataPedido: string;
   prazo?: string;
   quantidade: number;
+  camisetasQty?: number;
+  calcoesQty?: number;
+  moldesAdicionaisQty?: number;
+  moldesAdicionaisDescricao?: string;
+  calcoesOnly?: boolean;
+  isReposicao?: boolean;
   tipoServicoId: string;
   status: OrderStatus;
   prioridade: Priority;
   valorCalculado: number;
+  linhasPreco?: Array<{ label: string; amount: number }>;
   descontoValor: number;
   descontoPercent: number;
   acrescimos: number;
@@ -167,6 +189,8 @@ export type HistoryEventType =
   | 'time_session'
   | 'checklist_updated'
   | 'revision_registered'
+  | 'revision_updated'
+  | 'revision_removed'
   | 'updated';
 
 export interface OrderHistoryEvent {
@@ -177,6 +201,14 @@ export interface OrderHistoryEvent {
   de?: string;
   para?: string;
   data: string;
+}
+
+export interface OrderRevision {
+  id: string;
+  pedidoId: string;
+  descricao: string;
+  dataCriacao: string;
+  dataAtualizacao: string;
 }
 
 export interface ProfileSettings {
@@ -196,6 +228,7 @@ export interface AppSettings {
   sizes: string[];
   nextOrderSequence: number;
   checklistTemplate: ChecklistTemplateItem[];
+  orderPricing: OrderPricingSettings;
   theme: 'light' | 'dark' | 'system';
 }
 
@@ -255,3 +288,8 @@ export type OrderFileInput = Omit<OrderFile, 'id' | 'dataUpload'> & {
 export type TimeSessionInput = Omit<TimeSession, 'id'>;
 
 export type OrderChecklistItemInput = Omit<OrderChecklistItem, 'id'>;
+
+export type OrderRevisionInput = Omit<OrderRevision, 'id' | 'dataCriacao' | 'dataAtualizacao'> & {
+  dataCriacao?: string;
+  dataAtualizacao?: string;
+};

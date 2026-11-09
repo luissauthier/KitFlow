@@ -1,10 +1,15 @@
 import { DEFAULT_SERVICES, ensureDatabaseSeeded } from '@/db';
-import { repositories } from '@/repositories';
+import { dataBackend, repositories } from '@/repositories';
+import { apiJson } from '@/repositories/http/client';
 import { calculateOrderPrice } from '@/services/pricing';
 import { clearAllData } from '@/services/backup';
 
 export async function loadDemoData(): Promise<void> {
-  await ensureDatabaseSeeded();
+  if (dataBackend === 'http') {
+    await apiJson('/seed/ensure', { method: 'POST' });
+  } else {
+    await ensureDatabaseSeeded();
+  }
 
   const existingMalharias = await repositories.malharias.getAll();
   if (existingMalharias.some((m) => m.nome === 'Malharia Central')) {
@@ -85,5 +90,9 @@ export async function loadDemoData(): Promise<void> {
 
 export async function resetAndReseed(): Promise<void> {
   await clearAllData();
+  if (dataBackend === 'http') {
+    await apiJson('/seed/ensure', { method: 'POST' });
+    return;
+  }
   await ensureDatabaseSeeded();
 }

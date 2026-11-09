@@ -6,14 +6,36 @@ interface PriceBreakdownProps {
   calculation: PriceCalculationResult;
   serviceName?: string;
   quantidade: number;
+  camisetasQty?: number;
+  calcoesQty?: number;
+  moldesAdicionaisQty?: number;
+  calcoesOnly?: boolean;
 }
 
-export function PriceBreakdown({ calculation, serviceName, quantidade }: PriceBreakdownProps) {
+export function PriceBreakdown({
+  calculation,
+  serviceName,
+  quantidade,
+  camisetasQty,
+  calcoesQty,
+  moldesAdicionaisQty,
+  calcoesOnly,
+}: PriceBreakdownProps) {
+  const shirts = Number.isFinite(camisetasQty) ? Number(camisetasQty) : Math.max(0, quantidade);
+  const shorts = Number.isFinite(calcoesQty) ? Number(calcoesQty) : 0;
+  const molds = Number.isFinite(moldesAdicionaisQty) ? Number(moldesAdicionaisQty) : 0;
+  const summary = calcoesOnly
+    ? `Calções exclusivos · ${shorts} un.`
+    : shirts > 0 && shorts > 0
+      ? `Camisetas ${shirts} · Calções ${shorts}`
+      : `Camisetas ${shirts} un.`;
+
   return (
     <Card className="bg-gradient-to-br from-brand-50 to-white">
       <p className="text-xs font-medium tracking-wide text-brand-700 uppercase">Cálculo automático</p>
       <h3 className="mt-1 text-lg font-semibold text-ink-900">
-        {serviceName ?? 'Serviço'} · {quantidade} peça(s)
+        {serviceName ?? 'Serviço'} · {summary}
+        {molds > 0 ? ` · ${molds} modelagem(ns)` : ''}
       </h3>
       <div className="mt-4 space-y-2">
         {calculation.lines.map((line) => (

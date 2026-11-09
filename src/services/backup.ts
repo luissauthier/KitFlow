@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { SCHEMA_VERSION, db } from '@/db';
+import { dataBackend } from '@/repositories';
 import type {
   AppSettings,
   Malharia,
@@ -9,12 +10,15 @@ import type {
   OrderExtraLine,
   OrderFile,
   OrderHistoryEvent,
+  OrderRevision,
   PlayerPiece,
   ServiceExtra,
   ServiceType,
   Team,
   TimeSession,
 } from '@/types';
+import { createId, nowIso } from '@/utils';
+import { apiJson } from '@/repositories/http/client';
 
 export interface BackupFileEntry {
   id: string;
@@ -42,6 +46,7 @@ export interface BackupPayload {
   timeSessions: TimeSession[];
   orderChecklist: OrderChecklistItem[];
   orderExtras: OrderExtraLine[];
+  orderRevisions?: OrderRevision[];
   malhariaPrices: MalhariaPriceOverride[];
   settings: AppSettings[];
   files?: BackupFileEntry[];
@@ -67,6 +72,10 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
 }
 
 export async function exportBackup(): Promise<BackupPayload> {
+  if (dataBackend === 'http') {
+    return apiJson<BackupPayload>('/backup/export');
+  }
+
   const [
     malharias,
     teams,
@@ -78,6 +87,7 @@ export async function exportBackup(): Promise<BackupPayload> {
     timeSessions,
     orderChecklist,
     orderExtras,
+    orderRevisions,
     malhariaPrices,
     settings,
     orderFiles,
@@ -92,6 +102,7 @@ export async function exportBackup(): Promise<BackupPayload> {
     db.timeSessions.toArray(),
     db.orderChecklist.toArray(),
     db.orderExtras.toArray(),
+    db.orderRevisions.toArray(),
     db.malhariaPrices.toArray(),
     db.settings.toArray(),
     db.orderFiles.toArray(),
@@ -125,6 +136,7 @@ export async function exportBackup(): Promise<BackupPayload> {
     timeSessions,
     orderChecklist,
     orderExtras,
+    orderRevisions,
     malhariaPrices,
     settings,
     files,
@@ -170,6 +182,11 @@ export async function importBackup(payload: BackupPayload, mode: 'replace' | 'me
     );
   }
 
+  if (dataBackend === 'http') {
+    await apiJson('/backup/import', { method: 'POST', json: { mode, payload } });
+    return;
+  }
+
   await db.transaction(
     'rw',
     [
@@ -184,6 +201,7 @@ export async function importBackup(payload: BackupPayload, mode: 'replace' | 'me
       db.timeSessions,
       db.orderChecklist,
       db.orderExtras,
+      db.orderRevisions,
       db.malhariaPrices,
       db.settings,
     ],
@@ -201,6 +219,7 @@ export async function importBackup(payload: BackupPayload, mode: 'replace' | 'me
           db.timeSessions.clear(),
           db.orderChecklist.clear(),
           db.orderExtras.clear(),
+          db.orderRevisions.clear(),
           db.malhariaPrices.clear(),
           db.settings.clear(),
         ]);
@@ -216,6 +235,7 @@ export async function importBackup(payload: BackupPayload, mode: 'replace' | 'me
       if (payload.timeSessions?.length) await db.timeSessions.bulkPut(payload.timeSessions);
       if (payload.orderChecklist?.length) await db.orderChecklist.bulkPut(payload.orderChecklist);
       if (payload.orderExtras?.length) await db.orderExtras.bulkPut(payload.orderExtras);
+      if (payload.orderRevisions?.length) await db.orderRevisions.bulkPut(payload.orderRevisions);
       if (payload.malhariaPrices?.length) await db.malhariaPrices.bulkPut(payload.malhariaPrices);
       if (payload.settings?.length) await db.settings.bulkPut(payload.settings);
 
@@ -235,9 +255,44 @@ export async function importBackup(payload: BackupPayload, mode: 'replace' | 'me
       }
     },
   );
+
+  await ensureRevisionRecordsFromCounters();
+}
+
+/** Backfills revision rows for orders that only had a counter (pre-v5 / old backups). */
+async function ensureRevisionRecordsFromCounters(): Promise<void> {
+  const orders = await db.orders.toArray();
+  const now = nowIso();
+  for (const order of orders) {
+    const count = await db.orderRevisions.where('pedidoId').equals(order.id).count();
+    const used = Number(order.revisoesUtilizadas ?? 0);
+    if (used > count) {
+      const stubs: OrderRevision[] = [];
+      for (let i = 0; i < used - count; i += 1) {
+        stubs.push({
+          id: createId('rev'),
+          pedidoId: order.id,
+          descricao: 'Revisão registrada anteriormente (sem descrição).',
+          dataCriacao: now,
+          dataAtualizacao: now,
+        });
+      }
+      await db.orderRevisions.bulkAdd(stubs);
+    } else if (count !== used) {
+      await db.orders.update(order.id, {
+        revisoesUtilizadas: count,
+        dataAtualizacao: now,
+      });
+    }
+  }
 }
 
 export async function clearAllData(): Promise<void> {
+  if (dataBackend === 'http') {
+    await apiJson('/backup/clear', { method: 'POST' });
+    return;
+  }
+
   await db.transaction(
     'rw',
     [
@@ -252,6 +307,7 @@ export async function clearAllData(): Promise<void> {
       db.timeSessions,
       db.orderChecklist,
       db.orderExtras,
+      db.orderRevisions,
       db.malhariaPrices,
       db.settings,
     ],
@@ -268,6 +324,7 @@ export async function clearAllData(): Promise<void> {
         db.timeSessions.clear(),
         db.orderChecklist.clear(),
         db.orderExtras.clear(),
+        db.orderRevisions.clear(),
         db.malhariaPrices.clear(),
         db.settings.clear(),
       ]);

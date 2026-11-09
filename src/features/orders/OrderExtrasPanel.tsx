@@ -82,26 +82,35 @@ export function OrderExtrasPanel({ order, onUpdated, onHistory }: OrderExtrasPan
 
       await repositories.orderExtras.replaceForOrder(order.id, cleaned);
 
-      const [service, override] = await Promise.all([
+      const [service, override, appSettings] = await Promise.all([
         repositories.serviceTypes.getById(order.tipoServicoId),
         repositories.malhariaPrices.getOverride(order.malhariaId, order.tipoServicoId),
+        repositories.settings.get(),
       ]);
       if (!service) throw new Error('Serviço do pedido não encontrado.');
 
       const calc = calculateOrderPriceForClient(service, order.quantidade, override, {
+        camisetasQty: order.camisetasQty ?? order.quantidade,
+        calcoesQty: order.calcoesQty ?? 0,
+        moldesAdicionaisQty: order.moldesAdicionaisQty ?? 0,
+        moldesAdicionaisDescricao: order.moldesAdicionaisDescricao,
+        calcoesOnly: Boolean(order.calcoesOnly),
+        isReposicao: Boolean(order.isReposicao || service.slug === 'reposicao'),
         descontoValor: order.descontoValor,
         descontoPercent: order.descontoPercent,
         acrescimos: order.acrescimos,
+        valorManual: order.motivoAjuste ? order.valorFinal : null,
         extras: cleaned.map((item) => ({
           label: `${item.nome} × ${item.quantidade}`,
           amount: item.valorUnitario * item.quantidade,
         })),
+        orderPricing: appSettings.orderPricing,
       });
 
       const updated = await repositories.orders.update(order.id, {
         valorCalculado: calc.valorCalculado,
+        linhasPreco: calc.lines,
         valorFinal: calc.valorFinal,
-        motivoAjuste: undefined,
       });
 
       onUpdated(updated);

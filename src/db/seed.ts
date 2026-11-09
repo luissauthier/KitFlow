@@ -1,5 +1,6 @@
 import type { AppSettings, ServiceType } from '@/types';
 import { DEFAULT_CHECKLIST_TEMPLATE, DEFAULT_SERVICE_EXTRAS } from '@/types';
+import { DEFAULT_ORDER_PRICING } from '@/services/orderPricingSettings';
 import { SCHEMA_VERSION, db } from './database';
 
 export const DEFAULT_SIZES = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'XGG'];
@@ -12,6 +13,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sizes: DEFAULT_SIZES,
   nextOrderSequence: 1,
   checklistTemplate: DEFAULT_CHECKLIST_TEMPLATE,
+  orderPricing: DEFAULT_ORDER_PRICING,
   theme: 'light',
 };
 

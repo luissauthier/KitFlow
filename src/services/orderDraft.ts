@@ -13,6 +13,11 @@ export interface NewOrderDraft {
   nomeProjeto: string;
   descricao: string;
   quantidade: number;
+  camisetasQty?: number;
+  calcoesQty?: number;
+  moldesAdicionaisQty?: number;
+  moldesAdicionaisDescricao?: string;
+  calcoesOnly?: boolean;
   dataPedido: string;
   prazo: string;
   prioridade: Priority;
@@ -22,6 +27,7 @@ export interface NewOrderDraft {
   valorManual: string;
   motivoAjuste: string;
   observacoes: string;
+  pedidoOriginalId?: string;
   players: Array<{
     nome: string;
     numero: string;

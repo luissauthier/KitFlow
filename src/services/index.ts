@@ -28,8 +28,14 @@ export {
 } from './backup';
 export type { BackupPayload } from './backup';
 export { loadDemoData, resetAndReseed } from './demo';
-export { duplicateOrder, updateOrderFields } from './orders';
-export type { OrderEditableFields } from './orders';
+export {
+  duplicateOrder,
+  updateOrderFields,
+  buildReposicaoSuggestions,
+  buildPricingAdjustments,
+  canCreateReplacement,
+} from './orders';
+export type { OrderEditableFields, ReposicaoSuggestions } from './orders';
 export {
   loadNewOrderDraft,
   saveNewOrderDraft,

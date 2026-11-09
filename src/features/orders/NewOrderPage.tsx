@@ -9,20 +9,23 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui';
+import { OrderOriginalPicker } from '@/features/orders/OrderOriginalPicker';
 import { PriceBreakdown } from '@/features/orders/PriceBreakdown';
-import { useMalharias, useOrders, useServiceTypes, useTeams } from '@/hooks';
+import { useMalharias, useOrders, useServiceTypes, useSettings, useTeams } from '@/hooks';
 import { repositories } from '@/repositories';
 import {
+  buildPricingAdjustments,
+  buildReposicaoSuggestions,
+  canCreateReplacement,
   calculateOrderPriceForClient,
   clearNewOrderDraft,
   hasErrors,
   loadNewOrderDraft,
-  positiveNumber,
   required,
   saveNewOrderDraft,
   type FieldErrors,
 } from '@/services';
-import type { MalhariaPriceOverride, Priority, ServiceExtra } from '@/types';
+import type { MalhariaPriceOverride, Order, Priority, ServiceExtra } from '@/types';
 import { cn, formatDateTime, todayDateInput } from '@/utils';
 
 const STEPS = [
@@ -54,6 +57,7 @@ export function NewOrderPage() {
   const { items: malharias } = useMalharias();
   const { items: allTeams } = useTeams();
   const { items: services } = useServiceTypes(false);
+  const { settings: appSettings } = useSettings();
 
   const [step, setStep] = useState(0);
   const [malhariaId, setMalhariaId] = useState('');
@@ -62,6 +66,11 @@ export function NewOrderPage() {
   const [nomeProjeto, setNomeProjeto] = useState('');
   const [descricao, setDescricao] = useState('');
   const [quantidade, setQuantidade] = useState(10);
+  const [tipoPedido, setTipoPedido] = useState<'camisetas' | 'combo' | 'calcoes'>('camisetas');
+  const [camisetasQty, setCamisetasQty] = useState(10);
+  const [calcoesQty, setCalcoesQty] = useState(0);
+  const [moldesAdicionaisQty, setMoldesAdicionaisQty] = useState(0);
+  const [moldesAdicionaisDescricao, setMoldesAdicionaisDescricao] = useState('');
   const [dataPedido, setDataPedido] = useState(todayDateInput());
   const [prazo, setPrazo] = useState('');
   const [prioridade, setPrioridade] = useState<Priority>('normal');
@@ -82,6 +91,7 @@ export function NewOrderPage() {
   const [hydrated, setHydrated] = useState(false);
   const [hadDraft, setHadDraft] = useState(false);
   const [blockCreate, setBlockCreate] = useState(false);
+  const [pedidoOriginalId, setPedidoOriginalId] = useState<string | undefined>();
   const justAdvancedRef = useRef(false);
 
   useEffect(() => {
@@ -94,7 +104,19 @@ export function NewOrderPage() {
       setTipoServicoId(draft.tipoServicoId);
       setNomeProjeto(draft.nomeProjeto);
       setDescricao(draft.descricao);
-      setQuantidade(draft.quantidade);
+      const restoredShirtsQty = draft.camisetasQty ?? draft.quantidade ?? 10;
+      const restoredShortsQty = draft.calcoesQty ?? 0;
+      const restoredType = draft.calcoesOnly || (restoredShirtsQty === 0 && restoredShortsQty > 0)
+        ? 'calcoes'
+        : restoredShortsQty > 0
+          ? 'combo'
+          : 'camisetas';
+      setQuantidade(restoredShirtsQty);
+      setTipoPedido(restoredType);
+      setCamisetasQty(restoredShirtsQty);
+      setCalcoesQty(restoredShortsQty);
+      setMoldesAdicionaisQty(draft.moldesAdicionaisQty ?? 0);
+      setMoldesAdicionaisDescricao(draft.moldesAdicionaisDescricao ?? '');
       setDataPedido(draft.dataPedido);
       setPrazo(draft.prazo);
       setPrioridade(draft.prioridade);
@@ -106,6 +128,7 @@ export function NewOrderPage() {
       setObservacoes(draft.observacoes);
       setPlayers(draft.players);
       setExtras(draft.extras);
+      setPedidoOriginalId(draft.pedidoOriginalId);
       setDraftSavedAt(draft.savedAt);
       toast.info('Rascunho restaurado', 'Continue de onde parou.');
     }
@@ -152,6 +175,32 @@ export function NewOrderPage() {
   const manualValue =
     valorManual.trim() === '' ? null : Number.parseFloat(valorManual.replace(',', '.'));
 
+  useEffect(() => {
+    if (tipoPedido === 'camisetas' && calcoesQty !== 0) {
+      setCalcoesQty(0);
+    }
+    if (tipoPedido === 'calcoes' && camisetasQty !== 0) {
+      setCamisetasQty(0);
+    }
+    setQuantidade(camisetasQty);
+  }, [tipoPedido, camisetasQty, calcoesQty]);
+
+  const effectiveShirtsQty = tipoPedido === 'calcoes' ? 0 : camisetasQty;
+  const effectiveShortsQty = tipoPedido === 'camisetas' ? 0 : calcoesQty;
+  const pricingAdjustments = useMemo(
+    () =>
+      buildPricingAdjustments({
+        quantidade,
+        camisetasQty: effectiveShirtsQty,
+        calcoesQty: effectiveShortsQty,
+        moldesAdicionaisQty,
+        moldesAdicionaisDescricao,
+        calcoesOnly: tipoPedido === 'calcoes',
+        isReposicao: Boolean(pedidoOriginalId) || selectedService?.slug === 'reposicao',
+      }),
+    [quantidade, effectiveShirtsQty, effectiveShortsQty, moldesAdicionaisQty, moldesAdicionaisDescricao, tipoPedido, pedidoOriginalId, selectedService],
+  );
+
   const calculation = useMemo(() => {
     if (!selectedService) return null;
     const extrasLines = extras.map((item) => ({
@@ -159,24 +208,18 @@ export function NewOrderPage() {
       amount: item.valorUnitario * item.quantidade,
     }));
     return calculateOrderPriceForClient(selectedService, quantidade, override, {
+      ...pricingAdjustments,
       descontoValor,
       descontoPercent,
       acrescimos,
       valorManual: Number.isFinite(manualValue) ? manualValue : null,
       extras: extrasLines,
+        orderPricing: appSettings?.orderPricing,
     });
-  }, [
-    selectedService,
-    quantidade,
-    override,
-    descontoValor,
-    descontoPercent,
-    acrescimos,
-    manualValue,
-    extras,
-  ]);
+      }, [selectedService, quantidade, override, pricingAdjustments, descontoValor, descontoPercent, acrescimos, manualValue, extras, appSettings?.orderPricing]);
 
   const playersTotal = players.reduce((sum, p) => sum + Math.max(1, p.quantidade || 1), 0);
+  const playersExpectedQty = effectiveShirtsQty > 0 ? effectiveShirtsQty : effectiveShortsQty;
 
   const validateStep = (current: number): boolean => {
     const next: FieldErrors = {};
@@ -187,7 +230,9 @@ export function NewOrderPage() {
     }
     if (current === 1) {
       next.tipoServicoId = required(tipoServicoId, 'Selecione o tipo de serviço.');
-      next.quantidade = positiveNumber(quantidade, 'Informe uma quantidade válida.');
+      if ((effectiveShirtsQty <= 0 && effectiveShortsQty <= 0) || (!Number.isFinite(quantidade) || quantidade < 0)) {
+        next.quantidade = 'Informe ao menos uma camiseta ou calção.';
+      }
       next.dataPedido = required(dataPedido, 'Informe a data do pedido.');
     }
     if (current === 4) {
@@ -245,6 +290,11 @@ export function NewOrderPage() {
         nomeProjeto,
         descricao,
         quantidade,
+        camisetasQty: effectiveShirtsQty,
+        calcoesQty: effectiveShortsQty,
+        moldesAdicionaisQty,
+        moldesAdicionaisDescricao,
+        calcoesOnly: tipoPedido === 'calcoes',
         dataPedido,
         prazo,
         prioridade,
@@ -254,6 +304,7 @@ export function NewOrderPage() {
         valorManual,
         motivoAjuste,
         observacoes,
+        pedidoOriginalId,
         players,
         extras,
       });
@@ -282,6 +333,16 @@ export function NewOrderPage() {
 
     setSaving(true);
     try {
+      if (selectedService.slug === 'reposicao' && !pedidoOriginalId) {
+        throw new Error('Selecione o pedido original entregue para esta reposição.');
+      }
+      if (pedidoOriginalId) {
+        const original = await repositories.orders.getById(pedidoOriginalId);
+        if (!original || !canCreateReplacement(original)) {
+          throw new Error('Uma reposição só pode ser criada após a entrega do pedido original.');
+        }
+      }
+
       const order = await create({
         malhariaId,
         timeId,
@@ -289,11 +350,18 @@ export function NewOrderPage() {
         descricao: descricao.trim() || undefined,
         dataPedido,
         prazo: prazo || undefined,
-        quantidade,
+        quantidade: effectiveShirtsQty,
+        camisetasQty: effectiveShirtsQty,
+        calcoesQty: effectiveShortsQty,
+        moldesAdicionaisQty,
+        moldesAdicionaisDescricao,
+        calcoesOnly: tipoPedido === 'calcoes',
+        isReposicao: Boolean(pedidoOriginalId) || selectedService.slug === 'reposicao',
         tipoServicoId,
         status: 'novo',
         prioridade,
         valorCalculado: calculation.valorCalculado,
+        linhasPreco: calculation.lines,
         descontoValor,
         descontoPercent,
         acrescimos,
@@ -302,6 +370,7 @@ export function NewOrderPage() {
         situacaoPagamento: 'pendente',
         motivoAjuste: calculation.usedManualOverride ? motivoAjuste.trim() : undefined,
         observacoes: observacoes.trim() || undefined,
+        pedidoOriginalId,
         revisoesIncluidas: selectedService.revisoesIncluidas,
         revisoesUtilizadas: 0,
       });
@@ -425,6 +494,21 @@ export function NewOrderPage() {
         <div className="space-y-4 rounded-2xl border border-ink-200 bg-white p-5 dark:border-ink-700 dark:bg-ink-900">
           {step === 0 ? (
             <div className="grid gap-3 sm:grid-cols-2">
+              <OrderOriginalPicker
+                valueId={pedidoOriginalId}
+                onSelect={(original: Order | null) => {
+                  if (!original) {
+                    setPedidoOriginalId(undefined);
+                    return;
+                  }
+                  setPedidoOriginalId(original.id);
+                  const suggestions = buildReposicaoSuggestions(original, services);
+                  setNomeProjeto(suggestions.nomeProjeto);
+                  setDescricao(suggestions.descricao);
+                  setQuantidade(suggestions.quantidade);
+                  if (suggestions.tipoServicoId) setTipoServicoId(suggestions.tipoServicoId);
+                }}
+              />
               <Select
                 label="Malharia *"
                 value={malhariaId}
@@ -468,14 +552,58 @@ export function NewOrderPage() {
                 options={services.map((s) => ({ value: s.id, label: s.nome }))}
                 onChange={(e) => setTipoServicoId(e.target.value)}
               />
-              <Input
-                label="Quantidade *"
-                type="number"
-                min={1}
-                value={quantidade}
-                error={errors.quantidade}
-                onChange={(e) => setQuantidade(Number(e.target.value))}
+              <Select
+                label="Formato do pedido"
+                value={tipoPedido}
+                options={[
+                  { value: 'camisetas', label: 'Somente camisetas' },
+                  { value: 'combo', label: 'Camisetas + calções' },
+                  { value: 'calcoes', label: 'Somente calções' },
+                ]}
+                onChange={(e) => setTipoPedido(e.target.value as 'camisetas' | 'combo' | 'calcoes')}
               />
+              {tipoPedido !== 'calcoes' ? (
+                <Input
+                  label="Camisetas"
+                  type="number"
+                  min={0}
+                  value={camisetasQty}
+                  error={errors.quantidade}
+                  onChange={(e) => {
+                    const next = Math.max(0, Number(e.target.value) || 0);
+                    setCamisetasQty(next);
+                    setQuantidade(next);
+                  }}
+                />
+              ) : null}
+              {tipoPedido !== 'camisetas' ? (
+                <Input
+                  label="Calções"
+                  type="number"
+                  min={0}
+                  value={calcoesQty}
+                  error={errors.quantidade}
+                  onChange={(e) => {
+                    const next = Math.max(0, Number(e.target.value) || 0);
+                    setCalcoesQty(next);
+                  }}
+                />
+              ) : null}
+              <Input
+                label="Modelagens adicionais"
+                type="number"
+                min={0}
+                value={moldesAdicionaisQty}
+                onChange={(e) => setMoldesAdicionaisQty(Math.max(0, Number(e.target.value) || 0))}
+              />
+              {moldesAdicionaisQty > 0 ? (
+                <Input
+                  label="Descrição das modelagens adicionais (opcional)"
+                  value={moldesAdicionaisDescricao}
+                  onChange={(e) => setMoldesAdicionaisDescricao(e.target.value)}
+                  placeholder="Ex.: Feminino raglan, regata basquete"
+                />
+              ) : null}
               <Input
                 label="Data do pedido *"
                 type="date"
@@ -502,7 +630,7 @@ export function NewOrderPage() {
               <div className="flex items-center justify-between">
                 <p className="text-sm text-ink-600">
                   Opcional nesta etapa. Total na lista: {playersTotal}
-                  {playersTotal !== quantidade ? ` (pedido: ${quantidade})` : ''}
+                  {playersTotal !== playersExpectedQty ? ` (pedido: ${playersExpectedQty})` : ''}
                 </p>
                 <Button type="button" size="sm" onClick={addPlayer}>
                   Adicionar linha
@@ -641,7 +769,7 @@ export function NewOrderPage() {
                   <strong>Projeto:</strong> {nomeProjeto || '—'}
                 </p>
                 <p>
-                  <strong>Serviço:</strong> {selectedService?.nome ?? '—'} · {quantidade} peças
+                  <strong>Serviço:</strong> {selectedService?.nome ?? '—'} · {tipoPedido === 'calcoes' ? `${calcoesQty} calções` : `${camisetasQty} camisetas${calcoesQty > 0 ? ` + ${calcoesQty} calções` : ''}`}
                 </p>
                 <p>
                   <strong>Jogadores na lista:</strong> {playersTotal}
@@ -722,6 +850,10 @@ export function NewOrderPage() {
               calculation={calculation}
               serviceName={selectedService.nome}
               quantidade={quantidade}
+              camisetasQty={effectiveShirtsQty}
+              calcoesQty={effectiveShortsQty}
+              moldesAdicionaisQty={moldesAdicionaisQty}
+              calcoesOnly={tipoPedido === 'calcoes'}
             />
           ) : (
             <div className="rounded-2xl border border-dashed border-ink-200 bg-white p-5 text-sm text-ink-500">

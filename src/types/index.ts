@@ -2,6 +2,8 @@ export type {
   Malharia,
   Team,
   PriceTier,
+  QuantityPriceSchedule,
+  OrderPricingSettings,
   ServiceType,
   MalhariaPriceOverride,
   FileCategory,
@@ -12,6 +14,7 @@ export type {
   Order,
   PlayerPiece,
   OrderHistoryEvent,
+  OrderRevision,
   HistoryEventType,
   ProfileSettings,
   AppSettings,
@@ -29,6 +32,7 @@ export type {
   OrderChecklistItemInput,
   ServiceExtraInput,
   OrderExtraLineInput,
+  OrderRevisionInput,
 } from './entities';
 
 export type { OrderStatus, PaymentStatus, Priority, PricingMode } from './enums';

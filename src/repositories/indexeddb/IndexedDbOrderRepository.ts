@@ -5,8 +5,16 @@ import type { OrderRepository } from '../OrderRepository';
 import { IndexedDbSettingsRepository } from './IndexedDbSettingsRepository';
 
 function normalizeOrder(order: Order): Order {
+  const shirtQty = Number.isFinite(order.camisetasQty) ? Number(order.camisetasQty) : Number(order.quantidade ?? 0);
+  const shortsQty = Number.isFinite(order.calcoesQty) ? Number(order.calcoesQty) : 0;
   return {
     ...order,
+    quantidade: Number.isFinite(order.quantidade) ? order.quantidade : shirtQty,
+    camisetasQty: shirtQty,
+    calcoesQty: shortsQty,
+    moldesAdicionaisQty: Number.isFinite(order.moldesAdicionaisQty) ? Number(order.moldesAdicionaisQty) : 0,
+    calcoesOnly: Boolean(order.calcoesOnly) || (shirtQty === 0 && shortsQty > 0),
+    isReposicao: Boolean(order.isReposicao),
     revisoesIncluidas: order.revisoesIncluidas ?? 0,
     revisoesUtilizadas: order.revisoesUtilizadas ?? 0,
   };
@@ -58,6 +66,9 @@ export class IndexedDbOrderRepository implements OrderRepository {
       codigoPedido: existing.codigoPedido,
       dataAtualizacao: nowIso(),
     });
+    if ('pedidoOriginalId' in input && input.pedidoOriginalId === undefined) {
+      delete updated.pedidoOriginalId;
+    }
     await db.orders.put(updated);
     return updated;
   }
@@ -81,6 +92,7 @@ export class IndexedDbOrderRepository implements OrderRepository {
         db.timeSessions,
         db.orderChecklist,
         db.orderExtras,
+        db.orderRevisions,
       ],
       async () => {
         await db.playerPieces.where('pedidoId').equals(id).delete();
@@ -89,6 +101,7 @@ export class IndexedDbOrderRepository implements OrderRepository {
         await db.timeSessions.where('pedidoId').equals(id).delete();
         await db.orderChecklist.where('pedidoId').equals(id).delete();
         await db.orderExtras.where('pedidoId').equals(id).delete();
+        await db.orderRevisions.where('pedidoId').equals(id).delete();
         await db.orders.delete(id);
       },
     );

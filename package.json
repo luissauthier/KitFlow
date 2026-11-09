@@ -4,19 +4,28 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "tsx server/src/index.ts",
+    "dev:web": "vite",
+    "dev:indexeddb": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\"",
     "verify:pricing": "tsx --tsconfig tsconfig.app.json scripts/verify-pricing.mts",
-    "verify:flow": "tsx --tsconfig tsconfig.app.json scripts/verify-flow.mts"
+    "verify:flow": "tsx --tsconfig tsconfig.app.json scripts/verify-flow.mts",
+    "verify:sqlite": "tsx --tsconfig tsconfig.app.json scripts/verify-sqlite-settings.mts",
+    "verify": "npm run verify:pricing && npm run verify:flow && npm run verify:sqlite"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.1",
+    "better-sqlite3": "^13.0.3",
     "clsx": "^2.1.1",
+    "concurrently": "^10.0.5",
     "date-fns": "^4.1.0",
     "dexie": "^4.0.11",
+    "hono": "^4.13.8",
     "jszip": "^3.10.1",
     "lucide-react": "^0.511.0",
     "papaparse": "^5.5.4",
@@ -29,6 +38,7 @@
   "devDependencies": {
     "@eslint/js": "^9.27.0",
     "@tailwindcss/vite": "^4.1.7",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.2.0",
     "@types/papaparse": "^5.5.2",
     "@types/react": "^19.1.4",

@@ -14,3 +14,6 @@ dist-ssr
 .idea
 
 *.tsbuildinfo
+
+# Local SQLite API data
+server/data/

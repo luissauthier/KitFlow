@@ -6,7 +6,14 @@ import type { SettingsRepository } from '../SettingsRepository';
 export class IndexedDbSettingsRepository implements SettingsRepository {
   async get(): Promise<AppSettings> {
     const existing = await db.settings.get('app');
-    if (existing) return existing;
+    if (existing) {
+      const normalized = {
+        ...existing,
+        orderPricing: existing.orderPricing ?? DEFAULT_SETTINGS.orderPricing,
+      };
+      if (!existing.orderPricing) await db.settings.put(normalized);
+      return normalized;
+    }
     await db.settings.put(DEFAULT_SETTINGS);
     return DEFAULT_SETTINGS;
   }

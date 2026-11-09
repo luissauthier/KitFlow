@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/utils';
 import { Button } from '@/components/ui';
+import { dataBackend } from '@/repositories';
 
 const navItems = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -92,7 +93,9 @@ export function Sidebar({ open, onClose, systemName }: SidebarProps) {
         </nav>
 
         <div className="border-t border-ink-100 px-4 py-4">
-          <p className="text-xs text-ink-400">Persistência local · IndexedDB</p>
+          <p className="text-xs text-ink-400">
+            Persistência local · {dataBackend === 'http' ? 'SQLite' : 'IndexedDB'}
+          </p>
         </div>
       </aside>
     </>

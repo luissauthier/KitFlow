@@ -24,6 +24,7 @@ import {
 import { ChecklistPanel, getPendingRequiredChecklist } from '@/features/orders/ChecklistPanel';
 import { FilesPanel } from '@/features/orders/FilesPanel';
 import { OrderExtrasPanel } from '@/features/orders/OrderExtrasPanel';
+import { OrderOriginalPicker } from '@/features/orders/OrderOriginalPicker';
 import { PlayersPanel } from '@/features/orders/PlayersPanel';
 import { PriceBreakdown } from '@/features/orders/PriceBreakdown';
 import { TimePanel } from '@/features/orders/TimePanel';
@@ -38,7 +39,10 @@ import {
 } from '@/hooks';
 import { repositories } from '@/repositories';
 import {
+  buildPricingAdjustments,
+  buildReposicaoSuggestions,
   calculateOrderPriceForClient,
+  canCreateReplacement,
   duplicateOrder,
   summarizeSizes,
   findDuplicateNumbers,
@@ -86,9 +90,16 @@ type EditDraft = {
   dataPedido: string;
   prazo: string;
   quantidade: number;
+  camisetasQty: number;
+  calcoesQty: number;
+  moldesAdicionaisQty: number;
+  moldesAdicionaisDescricao: string;
+  calcoesOnly: boolean;
+  tipoPedido: 'camisetas' | 'combo' | 'calcoes';
   tipoServicoId: string;
   prioridade: Priority;
   observacoes: string;
+  pedidoOriginalId?: string;
 };
 
 function orderToEditDraft(order: Order): EditDraft {
@@ -100,16 +111,32 @@ function orderToEditDraft(order: Order): EditDraft {
     dataPedido: order.dataPedido,
     prazo: order.prazo ?? '',
     quantidade: order.quantidade,
+    camisetasQty: order.camisetasQty ?? order.quantidade,
+    calcoesQty: order.calcoesQty ?? 0,
+    moldesAdicionaisQty: order.moldesAdicionaisQty ?? 0,
+    moldesAdicionaisDescricao: order.moldesAdicionaisDescricao ?? '',
+    calcoesOnly: Boolean(order.calcoesOnly),
+    tipoPedido: order.calcoesOnly
+      ? 'calcoes'
+      : (order.calcoesQty ?? 0) > 0
+        ? 'combo'
+        : 'camisetas',
     tipoServicoId: order.tipoServicoId,
     prioridade: order.prioridade,
     observacoes: order.observacoes ?? '',
+    pedidoOriginalId: order.pedidoOriginalId,
   };
 }
 
 function summarizeOrderEdits(
   before: Order,
   after: OrderEditableFields,
-  maps: { malharia: Record<string, string>; team: Record<string, string>; service: Record<string, string> },
+  maps: {
+    malharia: Record<string, string>;
+    team: Record<string, string>;
+    service: Record<string, string>;
+    orderCode: Record<string, string>;
+  },
 ): string {
   const parts: string[] = [];
   if (before.nomeProjeto !== after.nomeProjeto.trim()) {
@@ -127,6 +154,13 @@ function summarizeOrderEdits(
   if (before.quantidade !== after.quantidade) {
     parts.push(`qtd → ${after.quantidade}`);
   }
+  const prevShirts = before.camisetasQty ?? before.quantidade;
+  const nextShirts = after.camisetasQty ?? after.quantidade;
+  const prevShorts = before.calcoesQty ?? 0;
+  const nextShorts = after.calcoesQty ?? 0;
+  if (prevShirts !== nextShirts || prevShorts !== nextShorts) {
+    parts.push(`quantidades → ${nextShirts} cam. / ${nextShorts} calções`);
+  }
   if (before.dataPedido !== after.dataPedido) {
     parts.push(`data → ${after.dataPedido}`);
   }
@@ -141,6 +175,21 @@ function summarizeOrderEdits(
   }
   if ((before.observacoes ?? '') !== (after.observacoes ?? '').trim()) {
     parts.push('observações atualizadas');
+  }
+  const prevOriginal = before.pedidoOriginalId;
+  const nextOriginal = after.pedidoOriginalId;
+  if (prevOriginal !== nextOriginal) {
+    if (!nextOriginal) {
+      parts.push('vínculo de reposição removido');
+    } else if (!prevOriginal) {
+      parts.push(
+        `vínculo de reposição: ${maps.orderCode[nextOriginal] ?? nextOriginal}`,
+      );
+    } else {
+      parts.push(
+        `vínculo de reposição: ${maps.orderCode[prevOriginal] ?? prevOriginal} → ${maps.orderCode[nextOriginal] ?? nextOriginal}`,
+      );
+    }
   }
   return parts.length ? `Pedido atualizado: ${parts.join('; ')}.` : 'Pedido atualizado.';
 }
@@ -244,12 +293,20 @@ export function OrderDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId]);
 
+  const wantsEdit = searchParams.get('edit') === '1';
+
   useEffect(() => {
+    if (!wantsEdit) {
+      setEditing(false);
+      setEditDraft(null);
+      return;
+    }
     if (!order) return;
-    if (searchParams.get('edit') !== '1') return;
     setEditing(true);
     setEditDraft((current) => current ?? orderToEditDraft(order));
-  }, [order, searchParams]);
+    // Only re-bootstrap when order id or ?edit= changes — not on every order reload.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: order content updates must not reopen the form
+  }, [order?.id, wantsEdit]);
 
   const pieceSummary = useMemo(() => summarizeSizes(pieces), [pieces]);
   const duplicates = useMemo(() => findDuplicateNumbers(pieces), [pieces]);
@@ -264,9 +321,35 @@ export function OrderDetailPage() {
       malharia: Object.fromEntries(allMalharias.map((m) => [m.id, m.nome])),
       team: Object.fromEntries(allTeams.map((t) => [t.id, t.nome])),
       service: Object.fromEntries(allServices.map((s) => [s.id, s.nome])),
+      orderCode: {
+        ...(order?.pedidoOriginalId && originalCode
+          ? { [order.pedidoOriginalId]: originalCode }
+          : {}),
+        ...(editDraft?.pedidoOriginalId
+          ? {
+              [editDraft.pedidoOriginalId]:
+                (editDraft.pedidoOriginalId === order?.pedidoOriginalId
+                  ? originalCode
+                  : undefined) ?? editDraft.pedidoOriginalId,
+            }
+          : {}),
+      } as Record<string, string>,
     }),
-    [allMalharias, allTeams, allServices],
+    [allMalharias, allTeams, allServices, order?.pedidoOriginalId, originalCode, editDraft?.pedidoOriginalId],
   );
+
+  const exitEditMode = () => {
+    setEditing(false);
+    setEditDraft(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('edit');
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const openEdit = () => {
     if (!order) return;
@@ -284,16 +367,7 @@ export function OrderDetailPage() {
 
   const closeEdit = () => {
     if (savingEdit) return;
-    setEditing(false);
-    setEditDraft(null);
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete('edit');
-        return next;
-      },
-      { replace: true },
-    );
+    exitEditMode();
   };
 
   const handleSaveEdit = async () => {
@@ -307,26 +381,33 @@ export function OrderDetailPage() {
         descricao: editDraft.descricao,
         dataPedido: editDraft.dataPedido,
         prazo: editDraft.prazo || undefined,
-        quantidade: editDraft.quantidade,
+        quantidade: editDraft.camisetasQty,
+        camisetasQty: editDraft.camisetasQty,
+        calcoesQty: editDraft.calcoesQty,
+        moldesAdicionaisQty: editDraft.moldesAdicionaisQty,
+        moldesAdicionaisDescricao: editDraft.moldesAdicionaisDescricao,
+        calcoesOnly: editDraft.calcoesOnly,
         tipoServicoId: editDraft.tipoServicoId,
         prioridade: editDraft.prioridade,
         observacoes: editDraft.observacoes,
+        pedidoOriginalId: editDraft.pedidoOriginalId,
       };
-      const summary = summarizeOrderEdits(order, fields, catalogMaps);
+      let summaryMaps = catalogMaps;
+      if (fields.pedidoOriginalId) {
+        const linked = await repositories.orders.getById(fields.pedidoOriginalId);
+        if (linked) {
+          summaryMaps = {
+            ...catalogMaps,
+            orderCode: { ...catalogMaps.orderCode, [linked.id]: linked.codigoPedido },
+          };
+        }
+      }
+      const summary = summarizeOrderEdits(order, fields, summaryMaps);
       await updateOrderFields(order, fields);
       await logHistory('updated', summary);
+      exitEditMode();
       await reloadOrder();
       toast.success('Pedido atualizado');
-      setEditing(false);
-      setEditDraft(null);
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete('edit');
-          return next;
-        },
-        { replace: true },
-      );
     } catch (error) {
       toast.error('Erro ao atualizar pedido', error instanceof Error ? error.message : undefined);
     } finally {
@@ -527,8 +608,18 @@ export function OrderDetailPage() {
     );
   }
 
+  const pricingAdjustments = buildPricingAdjustments({
+    quantidade: order.quantidade,
+    camisetasQty: order.camisetasQty ?? order.quantidade,
+    calcoesQty: order.calcoesQty ?? 0,
+    moldesAdicionaisQty: order.moldesAdicionaisQty ?? 0,
+    calcoesOnly: Boolean(order.calcoesOnly),
+    isReposicao: Boolean(order.isReposicao || service?.slug === 'reposicao'),
+  });
+
   const calculation = service
     ? calculateOrderPriceForClient(service, order.quantidade, priceOverride, {
+        ...pricingAdjustments,
         descontoValor: order.descontoValor,
         descontoPercent: order.descontoPercent,
         acrescimos: order.acrescimos,
@@ -541,6 +632,7 @@ export function OrderDetailPage() {
     : null;
 
   const usedRevisions = revisions.length;
+  const editOrderType = editDraft?.tipoPedido ?? 'camisetas';
 
   return (
     <div>
@@ -571,13 +663,19 @@ export function OrderDetailPage() {
             <Button variant="outline" leftIcon={<Copy className="h-4 w-4" />} onClick={() => void handleDuplicate(false)}>
               Duplicar
             </Button>
-            <Button
-              variant="outline"
-              leftIcon={<RefreshCcw className="h-4 w-4" />}
-              onClick={() => void handleDuplicate(true)}
-            >
-              Nova reposição
-            </Button>
+            {canCreateReplacement(order) ? (
+              <Button
+                variant="outline"
+                leftIcon={<RefreshCcw className="h-4 w-4" />}
+                onClick={() => void handleDuplicate(true)}
+              >
+                Nova reposição
+              </Button>
+            ) : (
+              <span className="self-center text-xs text-ink-500">
+                Reposição disponível após a entrega
+              </span>
+            )}
             <Button variant="danger" leftIcon={<Trash2 className="h-4 w-4" />} onClick={() => setConfirmDelete(true)}>
               Excluir
             </Button>
@@ -684,6 +782,32 @@ export function OrderDetailPage() {
             {editing && editDraft ? (
               <div className="mt-5 space-y-4 border-t border-ink-100 pt-4">
                 <div className="grid gap-3 sm:grid-cols-2">
+                  <OrderOriginalPicker
+                    valueId={editDraft.pedidoOriginalId}
+                    excludeId={order.id}
+                    disabled={savingEdit}
+                    onSelect={(original) => {
+                      if (!original) {
+                        setEditDraft((prev) =>
+                          prev ? { ...prev, pedidoOriginalId: undefined } : prev,
+                        );
+                        return;
+                      }
+                      const suggestions = buildReposicaoSuggestions(original, allServices);
+                      setEditDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              pedidoOriginalId: original.id,
+                              nomeProjeto: suggestions.nomeProjeto,
+                              descricao: suggestions.descricao,
+                              quantidade: suggestions.quantidade,
+                              tipoServicoId: suggestions.tipoServicoId ?? prev.tipoServicoId,
+                            }
+                          : prev,
+                      );
+                    }}
+                  />
                   <Select
                     label="Malharia *"
                     value={editDraft.malhariaId}
@@ -736,17 +860,90 @@ export function OrderDetailPage() {
                       )
                     }
                   />
+                  <Select
+                    label="Formato do pedido"
+                    value={editOrderType}
+                    options={[
+                      { value: 'camisetas', label: 'Somente camisetas' },
+                      { value: 'combo', label: 'Camisetas + calções' },
+                      { value: 'calcoes', label: 'Somente calções' },
+                    ]}
+                    disabled={savingEdit}
+                    onChange={(e) => {
+                      const nextType = e.target.value as 'camisetas' | 'combo' | 'calcoes';
+                      setEditDraft((prev) => {
+                        if (!prev) return prev;
+                        if (nextType === 'camisetas') {
+                          const camisetasQty = Math.max(0, prev.camisetasQty || prev.quantidade || 0);
+                          return { ...prev, tipoPedido: nextType, calcoesQty: 0, calcoesOnly: false, camisetasQty, quantidade: camisetasQty };
+                        }
+                        if (nextType === 'calcoes') {
+                          return { ...prev, tipoPedido: nextType, camisetasQty: 0, calcoesOnly: true, quantidade: 0 };
+                        }
+                        const camisetasQty = Math.max(0, prev.camisetasQty || prev.quantidade || 0);
+                        return { ...prev, tipoPedido: nextType, calcoesOnly: false, camisetasQty, quantidade: camisetasQty };
+                      });
+                    }}
+                  />
+                  {editOrderType !== 'calcoes' ? (
+                    <Input
+                      label="Camisetas"
+                      type="number"
+                      min={0}
+                      value={editDraft.camisetasQty}
+                      disabled={savingEdit}
+                      onChange={(e) =>
+                        setEditDraft((prev) => {
+                          if (!prev) return prev;
+                          const nextValue = Math.max(0, Number(e.target.value) || 0);
+                          return {
+                            ...prev,
+                            camisetasQty: nextValue,
+                            quantidade: nextValue,
+                          };
+                        })
+                      }
+                    />
+                  ) : null}
+                  {editOrderType !== 'camisetas' ? (
+                    <Input
+                      label="Calções"
+                      type="number"
+                      min={0}
+                      value={editDraft.calcoesQty}
+                      disabled={savingEdit}
+                      onChange={(e) =>
+                        setEditDraft((prev) => {
+                          if (!prev) return prev;
+                          return {
+                            ...prev,
+                            calcoesQty: Math.max(0, Number(e.target.value) || 0),
+                          };
+                        })
+                      }
+                    />
+                  ) : null}
                   <Input
-                    label="Quantidade *"
+                    label="Modelagens adicionais"
                     type="number"
-                    min={1}
-                    value={editDraft.quantidade}
+                    min={0}
+                    value={editDraft.moldesAdicionaisQty}
                     disabled={savingEdit}
                     onChange={(e) =>
                       setEditDraft((prev) =>
                         prev
-                          ? { ...prev, quantidade: Math.max(1, Number(e.target.value) || 1) }
+                          ? { ...prev, moldesAdicionaisQty: Math.max(0, Number(e.target.value) || 0) }
                           : prev,
+                      )
+                    }
+                  />
+                  <Input
+                    label="Descrição das modelagens adicionais (opcional)"
+                    value={editDraft.moldesAdicionaisDescricao}
+                    disabled={savingEdit}
+                    onChange={(e) =>
+                      setEditDraft((prev) =>
+                        prev ? { ...prev, moldesAdicionaisDescricao: e.target.value } : prev,
                       )
                     }
                   />
@@ -851,7 +1048,9 @@ export function OrderDetailPage() {
                   <div>
                     <dt className="text-xs tracking-wide text-ink-400 uppercase">Quantidade</dt>
                     <dd className="mt-1 text-sm font-medium text-ink-900">
-                      {order.quantidade} peças
+                      {order.calcoesOnly
+                        ? `${order.calcoesQty ?? 0} calções`
+                        : `${order.camisetasQty ?? order.quantidade} camisetas${(order.calcoesQty ?? 0) > 0 ? ` + ${(order.calcoesQty ?? 0)} calções` : ''}`}
                     </dd>
                   </div>
                   <div>
@@ -977,11 +1176,18 @@ export function OrderDetailPage() {
             <PriceBreakdown
               calculation={{
                 ...calculation,
+                lines: order.linhasPreco ?? [
+                  { label: 'Valor calculado registrado', amount: order.valorCalculado },
+                ],
                 valorFinal: order.valorFinal,
                 valorCalculado: order.valorCalculado,
               }}
               serviceName={service.nome}
               quantidade={order.quantidade}
+              camisetasQty={order.camisetasQty ?? order.quantidade}
+              calcoesQty={order.calcoesQty ?? 0}
+              moldesAdicionaisQty={order.moldesAdicionaisQty ?? 0}
+              calcoesOnly={Boolean(order.calcoesOnly)}
             />
           ) : null}
 
